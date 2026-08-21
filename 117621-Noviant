@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Scan Barcode / QR - Artikel ID</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    background: #101012;
+    font-family: 'Segoe UI', Roboto, Arial, sans-serif;
+    color: #fff;
+  }
+  .header {
+    background: linear-gradient(100deg, #b3261e 0%, #e5534b 50%, #b3261e 100%);
+    padding: 14px 16px;
+    text-align: center;
+    font-weight: 700;
+    font-size: 15px;
+    letter-spacing: 0.2px;
+  }
+  .header p {
+    margin: 4px 0 0;
+    font-size: 11.5px;
+    font-weight: 400;
+    opacity: 0.9;
+  }
+  #readerRegion {
+    width: 100%;
+    max-width: 480px;
+    margin: 0 auto;
+    background: #000;
+  }
+  #readerRegion video {
+    width: 100% !important;
+  }
+  .status-bar {
+    max-width: 480px;
+    margin: 0 auto;
+    padding: 14px 16px;
+    text-align: center;
+    font-size: 13px;
+    color: #ddd;
+    min-height: 40px;
+  }
+  .status-bar.success {
+    color: #7be3a0;
+    font-weight: 700;
+  }
+  .status-bar.error {
+    color: #ff9b95;
+    font-weight: 600;
+  }
+  .result-code {
+    display: inline-block;
+    margin-top: 6px;
+    padding: 4px 12px;
+    background: rgba(255,255,255,0.12);
+    border-radius: 20px;
+    font-weight: 700;
+    font-size: 13px;
+    letter-spacing: 0.3px;
+  }
+  .actions {
+    max-width: 480px;
+    margin: 0 auto;
+    padding: 0 16px 20px;
+    display: flex;
+    gap: 10px;
+  }
+  button.action-btn {
+    flex: 1;
+    padding: 12px;
+    border: none;
+    border-radius: 10px;
+    font-size: 14px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .btn-primary {
+    background: linear-gradient(135deg, #8f1f19 0%, #e5534b 100%);
+    color: #fff;
+  }
+  .btn-secondary {
+    background: rgba(255,255,255,0.1);
+    color: #fff;
+  }
+  .hint {
+    max-width: 480px;
+    margin: 0 auto;
+    padding: 0 20px 10px;
+    text-align: center;
+    font-size: 11.5px;
+    color: #999;
+  }
+</style>
+</head>
+<body>
+
+  <div class="header">
+    📷 Scan Barcode / QR
+    <p>Arahkan kamera ke barcode/QR pada label artikel</p>
+  </div>
+
+  <div id="readerRegion"></div>
+
+  <div class="status-bar" id="statusBar">Meminta izin kamera...</div>
+
+  <div class="actions" id="actionsBar" style="display:none;">
+    <button type="button" class="action-btn btn-secondary" id="scanAgainBtn">Scan Lagi</button>
+    <button type="button" class="action-btn btn-primary" id="closeBtn">Selesai &amp; Kembali</button>
+  </div>
+
+  <div class="hint">
+    Halaman ini akan mengirim hasil scan kembali ke tab/jendela yang membukanya,
+    lalu bisa ditutup otomatis. Kalau tidak otomatis kembali, tutup tab ini secara manual.
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <script>
+    const statusBar = document.getElementById('statusBar');
+    const actionsBar = document.getElementById('actionsBar');
+    const scanAgainBtn = document.getElementById('scanAgainBtn');
+    const closeBtn = document.getElementById('closeBtn');
+
+    let html5QrcodeInstance = null;
+    let lastResult = null;
+
+    function setStatus(text, cls) {
+      statusBar.className = 'status-bar' + (cls ? ' ' + cls : '');
+      statusBar.innerHTML = text;
+    }
+
+    function sendResultToOpener(code) {
+      lastResult = code;
+      const payload = { type: 'BARCODE_SCAN_RESULT', code: code };
+      try {
+        if (window.opener && !window.opener.closed) {
+          window.opener.postMessage(payload, '*');
+        } else if (window.parent && window.parent !== window) {
+          window.parent.postMessage(payload, '*');
+        }
+      } catch (e) {
+        // Abaikan kalau window.opener tidak bisa diakses (mis. dibuka manual, bukan lewat window.open)
+      }
+    }
+
+    function stopCamera(callback) {
+      if (html5QrcodeInstance) {
+        html5QrcodeInstance.stop().then(function () {
+          try { html5QrcodeInstance.clear(); } catch (e) { /* abaikan */ }
+          html5QrcodeInstance = null;
+          if (callback) callback();
+        }).catch(function () {
+          html5QrcodeInstance = null;
+          if (callback) callback();
+        });
+      } else if (callback) {
+        callback();
+      }
+    }
+
+    function startCamera() {
+      actionsBar.style.display = 'none';
+      setStatus('Menyiapkan kamera...');
+
+      if (typeof Html5Qrcode === 'undefined') {
+        setStatus('Gagal memuat library scanner. Periksa koneksi internet lalu muat ulang halaman ini.', 'error');
+        return;
+      }
+
+      try {
+        html5QrcodeInstance = new Html5Qrcode('readerRegion');
+      } catch (e) {
+        setStatus('Tidak bisa memulai scanner: ' + e.message, 'error');
+        return;
+      }
+
+      const config = {
+        fps: 10,
+        qrbox: { width: 260, height: 150 },
+        formatsToSupport: (typeof Html5QrcodeSupportedFormats !== 'undefined') ? [
+          Html5QrcodeSupportedFormats.QR_CODE,
+          Html5QrcodeSupportedFormats.CODE_128,
+          Html5QrcodeSupportedFormats.CODE_39,
+          Html5QrcodeSupportedFormats.EAN_13,
+          Html5QrcodeSupportedFormats.EAN_8,
+          Html5QrcodeSupportedFormats.UPC_A,
+          Html5QrcodeSupportedFormats.UPC_E,
+          Html5QrcodeSupportedFormats.ITF
+        ] : undefined
+      };
+
+      html5QrcodeInstance.start(
+        { facingMode: 'environment' },
+        config,
+        function onScanSuccess(decodedText) {
+          stopCamera(function () {
+            setStatus('✅ Berhasil discan:<br><span class="result-code"></span>');
+            statusBar.querySelector('.result-code').textContent = decodedText;
+            statusBar.classList.add('success');
+            actionsBar.style.display = 'flex';
+            sendResultToOpener(decodedText);
+            // Coba tutup otomatis sebentar setelah berhasil (hanya berhasil kalau
+            // tab ini dibuka lewat window.open oleh halaman lain).
+            setTimeout(function () {
+              window.close();
+            }, 900);
+          });
+        },
+        function onScanFailure() {
+          // Dipanggil terus-menerus tiap frame yang belum berhasil dibaca -> abaikan diam-diam
+        }
+      ).then(function () {
+        setStatus('Arahkan kamera ke barcode/QR pada label artikel');
+      }).catch(function (err) {
+        setStatus('Tidak bisa mengakses kamera: ' + (err && err.message ? err.message : err) +
+          '<br><br>Pastikan halaman ini dibuka lewat HTTPS dan izin kamera diberikan.', 'error');
+      });
+    }
+
+    scanAgainBtn.addEventListener('click', function () {
+      actionsBar.style.display = 'none';
+      startCamera();
+    });
+
+    closeBtn.addEventListener('click', function () {
+      if (lastResult) sendResultToOpener(lastResult);
+      window.close();
+    });
+
+    startCamera();
+  </script>
+</body>
+</html>
